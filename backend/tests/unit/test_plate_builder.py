@@ -375,3 +375,48 @@ def test_bed_from_a_printer_profile_replaces_the_designers_bed():
 
     with pytest.raises(PlateBuildError, match="no printable_area"):
         build_plate([PlateSource(big, 1)], bed_from={"name": "x"})
+
+
+def test_layout_only_returns_the_packed_spots_without_writing_a_file():
+    full = build_plate([PlateSource(snowman_like(), 2)], sets=3)
+    only = build_plate([PlateSource(snowman_like(), 2)], sets=3, layout_only=True)
+
+    assert only.content == b""
+    assert only.area == (0.0, 0.0, 256.0, 256.0)
+    assert only.excluded == [(0.0, 0.0, 18.0, 28.0)]
+    assert len(only.layout) == only.items == 6
+    assert only.layout == full.layout
+    # The layout is where the written items really are.
+    written = sorted((round(b[0], 3), round(b[1], 3)) for b in _boxes(full.content))
+    assert written == sorted((round(x, 3), round(y, 3)) for _, x, y, _, _ in only.layout)
+
+
+def test_positions_moved_by_hand_are_written_as_given():
+    packed = build_plate([PlateSource(snowman_like(), 1)], sets=2, layout_only=True)
+    (_, _, _, w, d), _ = packed.layout
+    spots = [(100.0, 100.0), (100.0 + w + 1, 100.0)]
+
+    result = build_plate([PlateSource(snowman_like(), 1)], sets=2, positions=spots)
+
+    assert [(x, y) for _, x, y, _, _ in result.layout] == spots
+    written = sorted((round(b[0], 3), round(b[1], 3)) for b in _boxes(result.content))
+    assert written == sorted((round(x, 3), round(y, 3)) for x, y in spots)
+
+
+@pytest.mark.parametrize(
+    ("spots", "message"),
+    [
+        ([(100.0, 100.0)], "1 positions for 2 pieces"),
+        ([(100.0, 100.0), (250.0, 100.0)], "off the bed"),
+        ([(100.0, 100.0), (2.0, 2.0)], "exclusion zone"),
+        ([(100.0, 100.0), (105.0, 105.0)], "overlap"),
+    ],
+)
+def test_positions_that_cannot_be_printed_are_refused(spots, message):
+    with pytest.raises(PlateBuildError, match=message):
+        build_plate([PlateSource(snowman_like(), 1)], sets=2, positions=spots)
+
+
+def test_positions_need_sets():
+    with pytest.raises(PlateBuildError, match="positions need sets"):
+        build_plate([PlateSource(snowman_like(), 1)], positions=[(100.0, 100.0)])

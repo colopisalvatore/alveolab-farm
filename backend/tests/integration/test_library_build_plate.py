@@ -123,3 +123,83 @@ class TestBuildPlateForAPrinterPreset:
                 json={"items": [{"file_id": src, "plate": 1}], "bed_preset_id": bad, "filename": "x"},
             )
             assert resp.status_code == 404
+
+
+class TestPlateLayout:
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_layout_writes_nothing_and_its_positions_go_back_to_build_plate(
+        self, async_client: AsyncClient, db_session
+    ):
+        src = await _upload(async_client, "Snowman.3mf", snowman_like())
+        before = len((await db_session.execute(select(LibraryFile))).scalars().all())
+
+        resp = await async_client.post(
+            "/api/v1/alveolab/library/plate-layout",
+            json={"items": [{"file_id": src, "plate": 2}], "sets": 3},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["area"] == [0.0, 0.0, 256.0, 256.0]
+        assert body["excluded"] == [[0.0, 0.0, 18.0, 28.0]]
+        assert body["sets"] == 3 and body["max_sets"] >= 3
+        assert len(body["pieces"]) == 6 and body["pieces"][0]["name"] == "Eye.stl"
+        assert len((await db_session.execute(select(LibraryFile))).scalars().all()) == before
+
+        positions = [[p["x"] + 1, p["y"]] for p in body["pieces"]]
+        resp = await async_client.post(
+            "/api/v1/alveolab/library/build-plate",
+            json={"items": [{"file_id": src, "plate": 2}], "sets": 3, "positions": positions, "filename": "moved"},
+        )
+        assert resp.status_code == 200, resp.text
+
+        resp = await async_client.post(
+            "/api/v1/alveolab/library/plate-layout",
+            json={"items": [{"file_id": src, "plate": 2}], "sets": 3, "positions": [[1, 1]] * 6},
+        )
+        assert resp.status_code == 400
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_bed_of_any_printer_preset_comes_from_the_sidecar(self, async_client: AsyncClient, monkeypatch):
+        from backend.app.api.routes import slicer_presets
+        from backend.app.services.slicer_api import ResolvedProfile, SlicerApiService
+
+        seen = {}
+
+        async def fake_url(_db):
+            return "http://sidecar"
+
+        async def fake_resolve(self, profile_json, category):
+            seen["profile"], seen["category"] = json.loads(profile_json), category
+            return ResolvedProfile({"printable_area": ["0x0", "180x0", "180x180", "0x180"]}, "ok")
+
+        monkeypatch.setattr(slicer_presets, "_resolve_slicer_api_url", fake_url)
+        monkeypatch.setattr(SlicerApiService, "resolve_profile", fake_resolve)
+        src = await _upload(async_client, "Snowman.3mf", snowman_like())
+
+        resp = await async_client.post(
+            "/api/v1/alveolab/library/plate-layout",
+            json={
+                "items": [{"file_id": src, "plate": 1}],
+                "printer_preset": {"source": "standard", "id": "Bambu Lab A1 mini 0.4 nozzle"},
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["area"] == [0.0, 0.0, 180.0, 180.0]
+        assert seen == {"profile": seen["profile"], "category": "machine"}
+        assert seen["profile"]["inherits"] == "Bambu Lab A1 mini 0.4 nozzle"
+
+        async def broken(self, profile_json, category):
+            return ResolvedProfile(None, "sidecar_outdated")
+
+        monkeypatch.setattr(SlicerApiService, "resolve_profile", broken)
+        resp = await async_client.post(
+            "/api/v1/alveolab/library/plate-layout",
+            json={
+                "items": [{"file_id": src, "plate": 1}],
+                "printer_preset": {"source": "standard", "id": "Bambu Lab A1 mini 0.4 nozzle"},
+            },
+        )
+        assert resp.status_code == 502
+        assert "sidecar_outdated" in resp.json()["detail"]

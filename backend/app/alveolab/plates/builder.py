@@ -111,6 +111,11 @@ class PlateBuildResult:
     extruders: list[int]
     objects: list[str] = field(default_factory=list)
     max_sets: int | None = None
+    # Printable rectangle and exclusion zones (x0, y0, x1, y1), and every piece as
+    # (name, x, y, width, depth): lower-left corner of its footprint, in bed mm.
+    area: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    excluded: list[tuple[float, float, float, float]] = field(default_factory=list)
+    layout: list[tuple[str, float, float, float, float]] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------- 3MF reading
@@ -499,6 +504,30 @@ def centre(
     return spots
 
 
+def _checked_positions(
+    pieces: list[Footprint],
+    positions: list[tuple[float, float]],
+    area: tuple[float, float, float, float],
+    excluded: list[tuple[float, float, float, float]],
+) -> list[tuple[float, float]]:
+    """Positions chosen by hand, refused when a piece leaves the bed, sits on an exclusion zone or on another piece."""
+    if len(positions) != len(pieces):
+        raise PlateBuildError(f"{len(positions)} positions for {len(pieces)} pieces")
+    eps = 1e-6
+    boxes = [(x, y, x + p.width, y + p.depth) for (x, y), p in zip(positions, pieces, strict=True)]
+    for n, (b, p) in enumerate(zip(boxes, pieces, strict=True), start=1):
+        if b[0] < area[0] - eps or b[1] < area[1] - eps or b[2] > area[2] + eps or b[3] > area[3] + eps:
+            raise PlateBuildError(f"Piece {n} ({p.name}) is off the bed")
+        if any(b[0] < ex[2] and b[2] > ex[0] and b[1] < ex[3] and b[3] > ex[1] for ex in excluded):
+            raise PlateBuildError(f"Piece {n} ({p.name}) is on the bed's exclusion zone")
+    for i, a in enumerate(boxes):
+        for j in range(i + 1, len(boxes)):
+            b = boxes[j]
+            if a[0] < b[2] - eps and b[0] < a[2] - eps and a[1] < b[3] - eps and b[1] < a[3] - eps:
+                raise PlateBuildError(f"Pieces {i + 1} and {j + 1} overlap")
+    return [(float(x), float(y)) for x, y in positions]
+
+
 # ---------------------------------------------------------------- writing
 
 
@@ -545,6 +574,8 @@ def build_plate(
     extruder: int | None = None,
     filament_colour: str | None = None,
     plate_name: str | None = None,
+    positions: list[tuple[float, float]] | None = None,
+    layout_only: bool = False,
 ) -> PlateBuildResult:
     """Lay ``sets`` sets of the given plates out on one plate (None = as many as fit).
 
@@ -553,11 +584,19 @@ def build_plate(
     the layout and in the file. A designer file made for a bigger printer would
     otherwise be laid out off the target's bed, or be re-arranged by the slicer
     as a cross-printer file.
+
+    ``positions`` replaces the packing: the lower-left corner of every piece's
+    footprint, in the order of the returned ``layout`` (one per piece of every
+    set), e.g. after the pieces were moved by hand in a preview; ``sets`` is
+    then required. ``layout_only`` stops before the file is written
+    (``content`` is empty): enough to show where the pieces would go.
     """
     if not sources:
         raise PlateBuildError("No source plate given")
     if sets is not None and sets < 1:
         raise PlateBuildError("sets must be at least 1")
+    if positions is not None and sets is None:
+        raise PlateBuildError("positions need sets")
     total = 0
     for s in {id(s.data): s for s in sources}.values():
         try:
@@ -639,8 +678,29 @@ def build_plate(
             f"{sets} sets do not fit on a {bed_size[0]:.0f}x{bed_size[1]:.0f} bed: at most {max_sets}"
         )
     pieces = per_set * sets
-    spots = layout(sets)
+    if positions is not None:
+        spots = _checked_positions(pieces, positions, area, excluded)
+    else:
+        spots = layout(sets)
     assert spots is not None
+    names = []
+    for fp in per_set:
+        if fp.name not in names:
+            names.append(fp.name)
+    placed = [(fp.name, x, y, fp.width, fp.depth) for fp, (x, y) in zip(pieces, spots, strict=True)]
+    if layout_only:
+        return PlateBuildResult(
+            content=b"",
+            sets=sets,
+            items=len(pieces),
+            bed=bed_size,
+            extruders=[],
+            objects=names,
+            max_sets=max_sets,
+            area=area,
+            excluded=excluded,
+            layout=placed,
+        )
 
     # ---- merge the sources into the first one's archive
     base = opened[0]
@@ -823,10 +883,6 @@ def build_plate(
             if name in used_paths:
                 zo.writestr(name, opened[si].zf.read(original))
 
-    names = []
-    for fp in per_set:
-        if fp.name not in names:
-            names.append(fp.name)
     return PlateBuildResult(
         content=out.getvalue(),
         sets=sets,
@@ -835,4 +891,7 @@ def build_plate(
         extruders=used,
         objects=names,
         max_sets=max_sets,
+        area=area,
+        excluded=excluded,
+        layout=placed,
     )

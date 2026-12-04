@@ -14,6 +14,8 @@ import {
   type UnifiedPresetsBySlot,
   type UnifiedPresetsResponse,
 } from '../api/client';
+import { farmApi } from '../alveolab/api';
+import { PlateCopies, type CopiesPlan } from '../alveolab/plate-copies/PlateCopies';
 import { useSliceJobTracker } from '../contexts/SliceJobTrackerContext';
 import { useToast } from '../contexts/ToastContext';
 import { useIsWideLayout } from '../hooks/useIsWideLayout';
@@ -361,6 +363,12 @@ export function SliceModal({ source, onClose, defaultAutoArrange = false }: Slic
   // them — these act on the geometry, whichever config drives the slice.
   const [autoOrient, setAutoOrient] = useState(false);
   const [autoArrange, setAutoArrange] = useState(defaultAutoArrange);
+  // ALVEOLAB: copies of the plate laid out by the farm (alveolab/plate-copies); null = slice the file as it is.
+  const [copiesPlan, setCopiesPlan] = useState<CopiesPlan | null>(null);
+  const canCopy =
+    source.kind === 'libraryFile' &&
+    source.filename.toLowerCase().endsWith('.3mf') &&
+    !source.filename.toLowerCase().endsWith('.gcode.3mf');
 
   // #2622: process settings the designer changed away from the stock preset,
   // carried onto the picked process profile so a cross-printer re-slice keeps
@@ -839,13 +847,34 @@ export function SliceModal({ source, onClose, defaultAutoArrange = false }: Slic
   const enqueueMutation = useMutation({
     mutationFn: async (plate: number | null) => {
       const body = buildSliceBody(plate);
-      if (source.kind === 'libraryFile') {
-        return api.sliceLibraryFile(source.id, body);
+      if (copiesPlan && source.kind === 'libraryFile') {
+        // The copies go into a new project file next to the source, already laid out: slice it as it is.
+        const plateNo = plate ?? 1;
+        const { folder_id } = await api.getLibraryFile(source.id);
+        const stem = source.filename.replace(/\.3mf$/i, '');
+        const built = await farmApi.buildPlate({
+          items: [{ file_id: source.id, plate: plateNo }],
+          sets: copiesPlan.sets,
+          printer_preset: printerPreset,
+          positions: copiesPlan.positions,
+          filename: `${stem}${isMultiPlate ? ` p${plateNo}` : ''} x${copiesPlan.sets}`,
+          folder_id,
+        });
+        const enqueue = await api.sliceLibraryFile(built.file.id, {
+          ...body,
+          plate: 1,
+          auto_orient: false,
+          auto_arrange: false,
+        });
+        return { enqueue, filename: built.file.filename };
       }
-      return api.sliceArchive(source.id, body);
+      if (source.kind === 'libraryFile') {
+        return { enqueue: await api.sliceLibraryFile(source.id, body), filename: source.filename };
+      }
+      return { enqueue: await api.sliceArchive(source.id, body), filename: source.filename };
     },
-    onSuccess: (enqueue) => {
-      trackJob(enqueue.job_id, source.kind, source.filename);
+    onSuccess: ({ enqueue, filename }) => {
+      trackJob(enqueue.job_id, source.kind, filename);
       onClose();
     },
     onError: (err: unknown) => {
@@ -917,7 +946,8 @@ export function SliceModal({ source, onClose, defaultAutoArrange = false }: Slic
     processPreset != null &&
     filamentReqsQuery.isSuccess &&
     filamentPresets.length > 0 &&
-    filamentPresets.every((r) => r != null);
+    filamentPresets.every((r) => r != null) &&
+    (copiesPlan == null || copiesPlan.ready);
   const isEnqueuing = enqueueMutation.isPending;
   const totalPlateCount = platesQuery.data?.plates?.length ?? 0;
   const canSliceAll = isMultiPlate && totalPlateCount > 1 && !needsPlatePicker;
@@ -1273,7 +1303,7 @@ export function SliceModal({ source, onClose, defaultAutoArrange = false }: Slic
                     type="checkbox"
                     checked={autoOrient}
                     onChange={(e) => setAutoOrient(e.target.checked)}
-                    disabled={isEnqueuing}
+                    disabled={isEnqueuing || copiesPlan != null}
                     className="mt-0.5 cursor-pointer"
                   />
                   <span>
@@ -1288,7 +1318,7 @@ export function SliceModal({ source, onClose, defaultAutoArrange = false }: Slic
                     type="checkbox"
                     checked={autoArrange}
                     onChange={(e) => setAutoArrange(e.target.checked)}
-                    disabled={isEnqueuing}
+                    disabled={isEnqueuing || copiesPlan != null}
                     className="mt-0.5 cursor-pointer"
                   />
                   <span>
@@ -1298,6 +1328,15 @@ export function SliceModal({ source, onClose, defaultAutoArrange = false }: Slic
                     </span>
                   </span>
                 </label>
+                {canCopy && !sliceAllPlates && (
+                  <PlateCopies
+                    fileId={source.id}
+                    plate={selectedPlate ?? 1}
+                    printerPreset={printerPreset}
+                    disabled={isEnqueuing}
+                    onChange={setCopiesPlan}
+                  />
+                )}
               </div>
               {/* Filament reqs may need a server-side preview-slice for
                   unsliced project files (single-pass, then cached). Show a
@@ -1471,7 +1510,7 @@ export function SliceModal({ source, onClose, defaultAutoArrange = false }: Slic
           >
             {t('common.cancel')}
           </button>
-          {canSliceAll && (
+          {canSliceAll && copiesPlan == null && (
             <label
               className="flex items-center gap-2 mr-auto text-sm text-bambu-gray cursor-pointer select-none"
               title={t('slice.actionAllTitle', { count: totalPlateCount })}

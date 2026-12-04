@@ -1,4 +1,4 @@
-import { request } from '../api/client';
+import { request, type LibraryFileUploadResponse, type PresetRef } from '../api/client';
 
 // ALVEOLAB Farm provider layer (backend/app/alveolab/routes.py).
 export type PrinterProviderId = 'bambu' | 'elegoo';
@@ -95,7 +95,49 @@ export interface OutsideQueuePrint {
   has_thumbnail: boolean;
 }
 
+// Copies of a plate laid out on one bed (backend/app/alveolab/plates).
+export interface PlateLayoutRequest {
+  items: { file_id: number; plate: number; copies?: number }[];
+  sets?: number | null;
+  printer_preset?: PresetRef | null;
+  // Lower-left corner [x, y] in bed mm of every piece, in the order the layout returns them.
+  positions?: [number, number][] | null;
+}
+
+export interface PlateLayoutPiece {
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  depth: number;
+}
+
+export interface PlateLayout {
+  // [x0, y0, x1, y1] in bed mm.
+  area: number[];
+  excluded: number[][];
+  edge_mm: number;
+  sets: number;
+  max_sets: number | null;
+  pieces: PlateLayoutPiece[];
+}
+
+export interface BuildPlateRequest extends PlateLayoutRequest {
+  filename: string;
+  folder_id?: number | null;
+}
+
+export interface BuildPlateResponse {
+  file: LibraryFileUploadResponse;
+  sets: number;
+  pieces: number;
+}
+
 export const farmApi = {
+  getPlateLayout: (body: PlateLayoutRequest) =>
+    request<PlateLayout>('/alveolab/library/plate-layout', { method: 'POST', body: JSON.stringify(body) }),
+  buildPlate: (body: BuildPlateRequest) =>
+    request<BuildPlateResponse>('/alveolab/library/build-plate', { method: 'POST', body: JSON.stringify(body) }),
   getOutsideQueuePrints: (printerId?: number, limit = 100) => {
     const params = new URLSearchParams();
     if (printerId) params.set('printer_id', String(printerId));
