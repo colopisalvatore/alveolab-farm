@@ -43,13 +43,16 @@ API `/api/v1/production/*` unchanged (Jarvis uses it). Mounted by `alveolab.setu
 ## Module: plates (build-plate) and G-code slicing for the Centauri 2
 
 Code: `alveolab/plates/{builder,schemas,routes}.py`: **`POST /api/v1/alveolab/library/build-plate`**
-(was `/library/files/build-plate`; Jarvis updated), `alveolab/library_hooks.py`.
+(was `/library/files/build-plate`; Jarvis updated), **`POST /api/v1/alveolab/library/plate-layout`** (same
+request, only where the pieces go: the copies preview), `alveolab/library_hooks.py`. Frontend:
+`alveolab/plate-copies/*` (copies of a plate in the slice modal: count, bed preview with draggable pieces, auto arrange).
 
 | # | File | Hook |
 |---|------|------|
 | 13 | `api/routes/library.py` | `validate_print_file_upload` accepts raw G-code sliced for a Centauri; `upload_file` adds `sliced_for_model` of an uploaded G-code; `slice_and_persist` asks `persist_cc2_slice` (plain `.gcode` instead of 3MF); `slice_library_file` applies `with_printer_bed`; `_resolve_slice_destination` takes `managed_suffix` |
 | 14 | `api/routes/archives.py` | `slice_archive` applies `with_printer_bed` |
 | 15 | `schemas/slicer.py` | `SliceRequest.printer_id` |
+| 26 | `components/SliceModal.tsx` | `copiesPlan` state + `<PlateCopies>` under the layout checkboxes (project 3MFs of the library, not with "slice all plates"); with copies the slice builds the plate first (`farmApi.buildPlate`, same folder) and slices that file as laid out (plate 1, no orient/arrange); Slice waits for `copiesPlan.ready` |
 
 ## Module: prints outside the queue (live card, timeline bar, finished list)
 

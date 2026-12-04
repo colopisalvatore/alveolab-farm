@@ -12,7 +12,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.alveolab.plates.schemas import BuildPlateRequest, BuildPlateResponse
+from backend.app.alveolab.plates.schemas import (
+    BuildPlateRequest,
+    BuildPlateResponse,
+    PlateLayoutPiece,
+    PlateLayoutRequest,
+    PlateLayoutResponse,
+)
 from backend.app.core.auth import require_permission_if_auth_enabled
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
@@ -40,13 +46,7 @@ async def build_plate_file(
     plate; slice it without arrange, the layout is already done. Sources are
     left untouched.
     """
-    from backend.app.alveolab.plates.builder import PlateBuildError, PlateSource, build_plate
-    from backend.app.api.routes.library import (
-        _ensure_library_file_visible,
-        _resolve_source_disk_path,
-        is_sliced_file,
-        save_3mf_bytes_to_library,
-    )
+    from backend.app.api.routes.library import save_3mf_bytes_to_library
 
     filename = request.filename.strip()
     if not filename.lower().endswith(".3mf"):
@@ -62,6 +62,64 @@ async def build_plate_file(
         ).scalar_one_or_none()
         if folder is None:
             raise HTTPException(status_code=404, detail="Folder not found")
+
+    result = await _run_builder(request, db, current_user)
+
+    library_file, _ = await save_3mf_bytes_to_library(
+        db,
+        file_bytes=result.content,
+        filename=filename,
+        folder_id=request.folder_id,
+        source_type="plate_build",
+        owner_id=current_user.id if current_user else None,
+    )
+
+    return BuildPlateResponse(
+        file=FileUploadResponse(
+            id=library_file.id,
+            filename=library_file.filename,
+            file_type=library_file.file_type,
+            file_size=library_file.file_size,
+            thumbnail_path=library_file.thumbnail_path,
+            metadata=library_file.file_metadata,
+        ),
+        sets=result.sets,
+        max_sets=result.max_sets,
+        pieces=result.items,
+        bed_mm=list(result.bed),
+        filaments=result.extruders,
+        objects=result.objects,
+    )
+
+
+async def _flattened_printer_preset(request: PlateLayoutRequest, db: AsyncSession, current_user: User | None) -> dict:
+    """The full printer profile of ``request.printer_preset``: a Standard pick is only an ``inherits`` stub here, the
+    bed lives in the sidecar's bundled profiles, so the sidecar flattens it (as for the slice modal's process values)."""
+    from backend.app.api.routes.slicer_presets import _resolve_slicer_api_url
+    from backend.app.services.preset_resolver import resolve_preset_ref
+    from backend.app.services.slicer_api import SlicerApiService, SlicerApiUnavailableError
+
+    profile_json = await resolve_preset_ref(db, current_user, request.printer_preset, "printer")
+    api_url = await _resolve_slicer_api_url(db)
+    if not api_url:
+        raise HTTPException(status_code=502, detail="No slicer is configured to read the printer's bed")
+    service = SlicerApiService(api_url)
+    try:
+        resolved = await service.resolve_profile(profile_json, "machine")
+    except SlicerApiUnavailableError as e:
+        raise HTTPException(status_code=502, detail=f"Could not read the printer's bed: {e}") from e
+    finally:
+        await service.close()
+    if not isinstance(resolved.values, dict):
+        raise HTTPException(status_code=502, detail=f"Could not read the printer's bed ({resolved.reason})")
+    return resolved.values
+
+
+async def _run_builder(request: PlateLayoutRequest, db: AsyncSession, current_user: User | None):
+    """Read the sources the request names (and the settings it borrows), then build the plate, or only lay it out
+    for a ``PlateLayoutRequest``."""
+    from backend.app.alveolab.plates.builder import PlateBuildError, PlateSource, build_plate
+    from backend.app.api.routes.library import _ensure_library_file_visible, _resolve_source_disk_path, is_sliced_file
 
     can_read_all = current_user is None or current_user.has_permission(Permission.LIBRARY_READ_ALL.value)
     wanted_ids = {item.file_id for item in request.items}
@@ -118,43 +176,46 @@ async def build_plate_file(
         if not isinstance(bed_from, dict):
             raise HTTPException(status_code=400, detail="The printer preset is not readable")
 
+    if request.printer_preset is not None:
+        bed_from = await _flattened_printer_preset(request, db, current_user)
+    full = isinstance(request, BuildPlateRequest)
     try:
-        result = await asyncio.to_thread(
+        return await asyncio.to_thread(
             build_plate,
             sources,
             sets=request.sets,
             settings_from=settings_from,
             bed_from=bed_from,
             gap_mm=request.gap_mm,
-            extruder=request.extruder,
-            filament_colour=request.filament_colour,
-            plate_name=request.plate_name,
+            extruder=request.extruder if full else None,
+            filament_colour=request.filament_colour if full else None,
+            plate_name=request.plate_name if full else None,
+            positions=request.positions,
+            layout_only=not full,
         )
     except PlateBuildError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
-    library_file, _ = await save_3mf_bytes_to_library(
-        db,
-        file_bytes=result.content,
-        filename=filename,
-        folder_id=request.folder_id,
-        source_type="plate_build",
-        owner_id=current_user.id if current_user else None,
-    )
 
-    return BuildPlateResponse(
-        file=FileUploadResponse(
-            id=library_file.id,
-            filename=library_file.filename,
-            file_type=library_file.file_type,
-            file_size=library_file.file_size,
-            thumbnail_path=library_file.thumbnail_path,
-            metadata=library_file.file_metadata,
-        ),
+@router.post("/plate-layout", response_model=PlateLayoutResponse)
+async def plate_layout(
+    request: PlateLayoutRequest,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    current_user: User | None = Depends(require_permission_if_auth_enabled(Permission.LIBRARY_UPLOAD)),
+):
+    """Where build-plate would put the pieces, without writing anything: the slice modal's copies preview.
+
+    Pieces come back in the order ``positions`` takes them, so a layout moved by
+    hand in the preview is sent back to build-plate as is.
+    """
+    from backend.app.alveolab.plates.builder import EDGE_MM
+
+    result = await _run_builder(request, db, current_user)
+    return PlateLayoutResponse(
+        area=list(result.area),
+        excluded=[list(ex) for ex in result.excluded],
+        edge_mm=EDGE_MM,
         sets=result.sets,
         max_sets=result.max_sets,
-        pieces=result.items,
-        bed_mm=list(result.bed),
-        filaments=result.extruders,
-        objects=result.objects,
+        pieces=[PlateLayoutPiece(name=n, x=x, y=y, width=w, depth=d) for n, x, y, w, d in result.layout],
     )

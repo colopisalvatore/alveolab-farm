@@ -3,6 +3,7 @@
 from pydantic import BaseModel, Field
 
 from backend.app.schemas.library import FileUploadResponse
+from backend.app.schemas.slicer import PresetRef
 
 
 class BuildPlateItem(BaseModel):
@@ -18,8 +19,8 @@ class BuildPlateItem(BaseModel):
     only_objects: list[str] | None = Field(default=None, max_length=50)
 
 
-class BuildPlateRequest(BaseModel):
-    """Lay plates of existing project 3MFs out on one new plate, ready to slice without arrange."""
+class PlateLayoutRequest(BaseModel):
+    """Where the pieces of some plates of project 3MFs go on one new plate."""
 
     items: list[BuildPlateItem] = Field(..., min_length=1, max_length=20)
     # Number of sets on the bed; None = as many as fit.
@@ -30,8 +31,38 @@ class BuildPlateRequest(BaseModel):
     # plate will be sliced with: a designer file made for a bigger printer would
     # otherwise land off the target's bed.
     bed_preset_id: int | None = None
+    # Same, for a preset of any tier (the slice modal's pick); its inherits chain
+    # is flattened by the slicer sidecar. Wins over bed_preset_id.
+    printer_preset: PresetRef | None = None
     # Gap between pieces in mm; None = 4 for flat pieces, 6 or 10 (with brim) for taller ones.
     gap_mm: float | None = Field(default=None, ge=0, le=50)
+    # Lower-left corner (x, y) in bed mm of every piece, in the order the layout
+    # endpoint returns them: pieces moved by hand. None = packed. Needs ``sets``.
+    positions: list[tuple[float, float]] | None = Field(default=None, max_length=400)
+
+
+class PlateLayoutPiece(BaseModel):
+    name: str
+    x: float
+    y: float
+    width: float
+    depth: float
+
+
+class PlateLayoutResponse(BaseModel):
+    # Printable rectangle and exclusion zones as [x0, y0, x1, y1] in bed mm.
+    area: list[float]
+    excluded: list[list[float]]
+    # Margin the packing keeps from the bed edges and the exclusion zones.
+    edge_mm: float
+    sets: int
+    max_sets: int | None = None
+    pieces: list[PlateLayoutPiece]
+
+
+class BuildPlateRequest(PlateLayoutRequest):
+    """Lay plates of existing project 3MFs out on one new plate, ready to slice without arrange."""
+
     # Print every object with this filament (1-based), e.g. to put pieces of two models on one colour.
     extruder: int | None = Field(default=None, ge=1, le=16)
     # Colour of the filament the plate uses, "#RRGGBB"; needs a single-filament plate.

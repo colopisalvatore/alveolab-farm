@@ -1,6 +1,17 @@
 // ALVEOLAB Farm strings, merged into the locale at load (see alveolab/i18n.ts).
 export default {
   farm: {
+    copies: {
+      open: 'Copie sul piatto',
+      label: 'Copie',
+      close: 'Slicing senza copie',
+      autoArrange: 'Disponi automaticamente',
+      preview: 'Anteprima delle copie sul piatto',
+      loading: 'Dispongo le copie…',
+      summary: '{{sets}} copie, {{pieces}} pezzi sul piatto (al massimo {{max}})',
+      blocked: 'I pezzi rossi escono dal piatto, stanno sulla zona vietata o su un altro pezzo: spostali o disponili automaticamente.',
+      hint: 'Trascina i pezzi per spostarli. Lo slicing salva le copie in un nuovo file della libreria e lo slicia così come le vedi qui.',
+    },
     outsideQueue: {
       label: 'Fuori dalla coda',
       historyTitle: 'Stampate fuori dalla coda',

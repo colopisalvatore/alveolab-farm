@@ -1,6 +1,17 @@
 // ALVEOLAB Farm strings, merged into the locale at load (see alveolab/i18n.ts).
 export default {
   farm: {
+    copies: {
+      open: 'Copies on the plate',
+      label: 'Copies',
+      close: 'Slice as it is',
+      autoArrange: 'Auto arrange',
+      preview: 'Preview of the copies on the bed',
+      loading: 'Laying the copies out…',
+      summary: '{{sets}} copies, {{pieces}} pieces on the plate (at most {{max}})',
+      blocked: 'The red pieces are off the bed, on its no-print zone or on another piece: move them or auto arrange.',
+      hint: 'Drag the pieces to move them. Slicing saves the copies as a new file in the library, then slices it as laid out here.',
+    },
     outsideQueue: {
       label: 'Outside the queue',
       historyTitle: 'Printed outside the queue',
