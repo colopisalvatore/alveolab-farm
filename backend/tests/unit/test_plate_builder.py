@@ -216,8 +216,10 @@ def test_a_few_pieces_sit_in_the_centre_of_the_bed_away_from_the_edges():
     assert boxes[1][0] - boxes[0][2] == pytest.approx(30)  # the gap between them is kept
     # an exclusion zone in the way of the centred block: it moves only where it can, else stays as packed
     blocked = pack([tree, tree], (0, 0, 256, 256), [(100, 100, 156, 156)])
-    assert all(not (x < 156 + EDGE_MM and x + 68.4 > 100 - EDGE_MM and y < 156 + EDGE_MM and y + 74.4 > 100 - EDGE_MM)
-               for x, y in blocked)
+    assert all(
+        not (x < 156 + EDGE_MM and x + 68.4 > 100 - EDGE_MM and y < 156 + EDGE_MM and y + 74.4 > 100 - EDGE_MM)
+        for x, y in blocked
+    )
 
 
 def test_modifiers_and_negative_volumes_do_not_lift_or_move_the_piece():
