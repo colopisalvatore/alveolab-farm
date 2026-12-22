@@ -7,12 +7,15 @@ connected and idle.
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from backend.app.alveolab.hooks import cannot_take_queue_jobs
 from backend.app.alveolab.printer_providers import capabilities_for
 from backend.app.alveolab.printer_providers.base import PrinterProvider
 from backend.app.services.bambu_mqtt import PrinterState
 from backend.app.services.print_scheduler import PrintScheduler
 from backend.app.services.printer_manager import PrinterManager
+from backend.app.utils.printer_models import is_gcode_compatible
 
 
 class _IdleElegoo:
@@ -66,3 +69,18 @@ def test_unknown_printer_is_left_to_connection_checks():
         patch("backend.app.alveolab.hooks.printer_manager", manager),
     ):
         assert cannot_take_queue_jobs(42) is False
+
+
+@pytest.mark.parametrize(
+    ("sliced_for", "model", "allowed"),
+    [
+        # The slicer's name against the printer row's: held forever by #3843 without our hook.
+        ("Elegoo Centauri 2", "Centauri 2", True),
+        ("Elegoo Centauri Carbon 2 0.4 nozzle", "Centauri 2", True),
+        ("P1S", "Centauri 2", False),
+        ("Elegoo Centauri 2", "P1S", False),
+        ("Elegoo Centauri Carbon", "Centauri 2", False),
+    ],
+)
+def test_model_gate_knows_the_centauri_names(sliced_for, model, allowed):
+    assert is_gcode_compatible(sliced_for, model) is allowed
