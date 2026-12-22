@@ -481,20 +481,22 @@ def centre(
         return spots
     lo_x = min(x for x, _ in spots)
     lo_y = min(y for _, y in spots)
-    hi_x = max(x + p.width for (x, _), p in zip(spots, pieces))
-    hi_y = max(y + p.depth for (_, y), p in zip(spots, pieces))
+    hi_x = max(x + p.width for (x, _), p in zip(spots, pieces, strict=False))
+    hi_y = max(y + p.depth for (_, y), p in zip(spots, pieces, strict=False))
     dx = (area[0] + area[2]) / 2 - (lo_x + hi_x) / 2
     dy = (area[1] + area[3]) / 2 - (lo_y + hi_y) / 2
 
     def fits(mx: float, my: float) -> bool:
-        for (x, y), p in zip(spots, pieces):
+        for (x, y), p in zip(spots, pieces, strict=False):
             b = (x + mx, y + my, x + mx + p.width, y + my + p.depth)
             if b[0] < area[0] + EDGE_MM - 1e-6 or b[1] < area[1] + EDGE_MM - 1e-6:
                 return False
             if b[2] > area[2] - EDGE_MM + 1e-6 or b[3] > area[3] - EDGE_MM + 1e-6:
                 return False
-            if any(b[0] < ex[2] + EDGE_MM and b[2] > ex[0] - EDGE_MM and b[1] < ex[3] + EDGE_MM
-                   and b[3] > ex[1] - EDGE_MM for ex in excluded):
+            if any(
+                b[0] < ex[2] + EDGE_MM and b[2] > ex[0] - EDGE_MM and b[1] < ex[3] + EDGE_MM and b[3] > ex[1] - EDGE_MM
+                for ex in excluded
+            ):
                 return False
         return True
 
