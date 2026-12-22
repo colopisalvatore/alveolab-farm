@@ -75,6 +75,7 @@ separate list under it, not merged into it.
 | 24 | `frontend/index.html`, `public/manifest.json`, `public/img/{favicon*,apple-touch-icon,android-chrome-*}.png` | title, description, theme colour, icons; `alveolab_farm_logo.png` added; since 1.3.2 the maskable entries point at our `android-chrome-*` instead of upstream `maskable-*` |
 | 25 | `tests/unit/test_not_null_update_schemas.py` | `NOT_A_ROW_UPDATE` lists our four PUT bodies that are not row updates (`CanvasSlotUpdate`, `CanvasAutoRefill`, `RecipeIn`, `StockSet`) |
 | 27 | `utils/printer_models.py`, frontend `utils/printer.ts` | `is_gcode_compatible` / `isGcodeCompatible`: every Centauri 2 name is one model ("Elegoo Centauri 2" in the file, "Centauri 2" on the printer row); since 1.4.0 the queue holds a job on one printer when the names differ (#3843) |
+| 28 | `services/archive_gcode_hash.py` | upstream 1.4.0 bug: a damaged plate (`zlib.error`, `EOFError`) counts as unreadable instead of stopping the startup fill for every later archive; drop it once upstream catches them |
 
 ## Not yet moved
 Nothing: every fork change now lives in `alveolab/` or in a hook above.

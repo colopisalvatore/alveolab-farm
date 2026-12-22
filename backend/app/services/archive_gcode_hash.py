@@ -25,6 +25,7 @@ import hashlib
 import logging
 import re
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -69,7 +70,16 @@ def gcode_fingerprint(path: Path) -> str | None:
                 for chunk in iter(lambda: handle.read(_CHUNK), b""):
                     digest.update(chunk)
             return digest.hexdigest()
-    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, ValueError) as exc:
+    # zlib.error and EOFError: a damaged or truncated plate in a readable zip.
+    except (
+        OSError,
+        EOFError,
+        zipfile.BadZipFile,
+        zipfile.LargeZipFile,
+        zlib.error,
+        RuntimeError,
+        ValueError,
+    ) as exc:
         logger.debug("G-code fingerprint of %s failed: %s", path, exc)
     return None
 
